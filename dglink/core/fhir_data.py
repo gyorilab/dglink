@@ -1,0 +1,128 @@
+"""
+Read coded clinical records from local FHIR R4 files.
+
+This module reads FHIR Bundle documents and bulk export NDJSON files, and
+returns the coded conditions, medication requests and observations of each
+patient as records with CURIEs for their codes.
+"""
+
+import gzip
+import json
+from typing import Iterator, NamedTuple
+
+# Prefixes of the FHIR code system URIs of standard terminologies
+CODE_SYSTEM_PREFIXES = {
+    "http://snomed.info/sct": "snomedct",
+    "http://loinc.org": "loinc",
+    "http://www.nlm.nih.gov/research/umls/rxnorm": "rxnorm",
+    "http://hl7.org/fhir/sid/icd-10-cm": "icd10cm",
+    "http://hl7.org/fhir/sid/icd-10": "icd10",
+    "http://hl7.org/fhir/sid/cvx": "cvx",
+    "http://hl7.org/fhir/sid/ndc": "ndc",
+}
+
+# Resource type -> (element with the code, element with the date, element
+# with the status)
+CODED_RESOURCES = {
+    "Condition": ("code", "onsetDateTime", "verificationStatus"),
+    "MedicationRequest": ("medicationCodeableConcept", "authoredOn",
+                          "status"),
+    "Observation": ("code", "effectiveDateTime", "status"),
+}
+
+
+class CodedRecord(NamedTuple):
+    """A coded statement about a patient in a FHIR resource."""
+
+    patient: str
+    resource_type: str
+    resource_id: str
+    # CURIEs of the codings, or "system|code" for code systems that have no
+    # prefix in CODE_SYSTEM_PREFIXES
+    codes: list
+    text: str
+    date: str
+    status: str
+
+
+def read_resources(path: str) -> list:
+    """Return the resources in a FHIR Bundle JSON or NDJSON file.
+
+    Parameters
+    ----------
+    path :
+        Local path of a JSON file with a Bundle or a single resource, or of
+        an NDJSON file with one resource per line. Files ending in .gz are
+        read as gzip-compressed.
+
+    Returns
+    -------
+    :
+        The resources of the file, as dicts.
+    """
+    opener = gzip.open if path.endswith(".gz") else open
+    with opener(path, "rt") as fh:
+        if path.removesuffix(".gz").endswith(".ndjson"):
+            return [json.loads(line) for line in fh if line.strip()]
+        data = json.load(fh)
+    if data.get("resourceType") == "Bundle":
+        return [entry["resource"] for entry in data.get("entry", [])]
+    return [data]
+
+
+def _reference_id(reference: dict) -> str:
+    """Return the id in a reference such as Patient/X or urn:uuid:X."""
+    return reference.get("reference", "").split("/")[-1].split(":")[-1]
+
+
+def _code(coding: dict) -> str:
+    prefix = CODE_SYSTEM_PREFIXES.get(coding.get("system"))
+    if prefix:
+        return f"{prefix}:{coding['code']}"
+    return f"{coding.get('system')}|{coding['code']}"
+
+
+def get_coded_records(resources: list) -> Iterator[CodedRecord]:
+    """Yield the coded conditions, medication requests and observations.
+
+    A medication request that refers to a Medication resource takes its code
+    from that resource, which has to be among the given resources.
+
+    Parameters
+    ----------
+    resources :
+        FHIR resources, for example all resources of a patient's Bundle or
+        of a bulk export.
+
+    Yields
+    ------
+    CodedRecord
+        A record for each coded resource of a type in CODED_RESOURCES.
+    """
+    medications = {r["id"]: r for r in resources
+                   if r["resourceType"] == "Medication"}
+    for resource in resources:
+        elements = CODED_RESOURCES.get(resource["resourceType"])
+        if not elements:
+            continue
+        code_element, date_element, status_element = elements
+        concept = resource.get(code_element)
+        if concept is None and "medicationReference" in resource:
+            medication = medications.get(
+                _reference_id(resource["medicationReference"]), {})
+            concept = medication.get("code")
+        if not concept:
+            continue
+        codings = concept.get("coding", [])
+        displays = [c["display"] for c in codings if "display" in c]
+        status = resource.get(status_element, "")
+        # Some statuses, e.g. of a Condition, are CodeableConcepts
+        if isinstance(status, dict):
+            status = status.get("coding", [{}])[0].get("code", "")
+        yield CodedRecord(patient=_reference_id(resource.get("subject", {})),
+                          resource_type=resource["resourceType"],
+                          resource_id=resource["id"],
+                          codes=[_code(c) for c in codings if "code" in c],
+                          text=concept.get("text") or next(iter(displays), ""),
+                          date=resource.get(date_element, ""),
+                          status=status)
