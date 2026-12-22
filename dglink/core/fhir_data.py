@@ -10,6 +10,8 @@ import gzip
 import json
 from typing import Iterator, NamedTuple
 
+import bioregistry
+
 # Prefixes of the FHIR code system URIs of standard terminologies
 CODE_SYSTEM_PREFIXES = {
     "http://snomed.info/sct": "snomedct",
@@ -19,6 +21,7 @@ CODE_SYSTEM_PREFIXES = {
     "http://hl7.org/fhir/sid/icd-10": "icd10",
     "http://hl7.org/fhir/sid/cvx": "cvx",
     "http://hl7.org/fhir/sid/ndc": "ndc",
+    "http://human-phenotype-ontology.org": "hp",
 }
 
 # Resource type -> (element with the code, element with the date, element
@@ -43,6 +46,10 @@ class CodedRecord(NamedTuple):
     text: str
     date: str
     status: str
+    # CURIEs of the codings of an Observation's coded value, as in codes,
+    # and the value's text
+    value_codes: list
+    value_text: str
 
 
 def read_resources(path: str) -> list:
@@ -78,7 +85,9 @@ def _reference_id(reference: dict) -> str:
 def _code(coding: dict) -> str:
     prefix = CODE_SYSTEM_PREFIXES.get(coding.get("system"))
     if prefix:
-        return f"{prefix}:{coding['code']}"
+        # Removes a redundant prefix, e.g. HP: in HP:0000316
+        code = bioregistry.standardize_identifier(prefix, coding["code"])
+        return f"{prefix}:{code}"
     return f"{coding.get('system')}|{coding['code']}"
 
 
@@ -115,6 +124,10 @@ def get_coded_records(resources: list) -> Iterator[CodedRecord]:
             continue
         codings = concept.get("coding", [])
         displays = [c["display"] for c in codings if "display" in c]
+        value = resource.get("valueCodeableConcept", {})
+        value_codings = value.get("coding", [])
+        value_displays = [c["display"] for c in value_codings
+                          if "display" in c]
         status = resource.get(status_element, "")
         # Some statuses, e.g. of a Condition, are CodeableConcepts
         if isinstance(status, dict):
@@ -125,4 +138,8 @@ def get_coded_records(resources: list) -> Iterator[CodedRecord]:
                           codes=[_code(c) for c in codings if "code" in c],
                           text=concept.get("text") or next(iter(displays), ""),
                           date=resource.get(date_element, ""),
-                          status=status)
+                          status=status,
+                          value_codes=[_code(c) for c in value_codings
+                                       if "code" in c],
+                          value_text=(value.get("text")
+                                      or next(iter(value_displays), "")))
