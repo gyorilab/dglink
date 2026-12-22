@@ -24,13 +24,15 @@ CODE_SYSTEM_PREFIXES = {
     "http://human-phenotype-ontology.org": "hp",
 }
 
-# Resource type -> (element with the code, element with the date, element
-# with the status)
+# Resource type -> (element with the code, elements with the date in order
+# of preference, element with the status)
 CODED_RESOURCES = {
-    "Condition": ("code", "onsetDateTime", "verificationStatus"),
-    "MedicationRequest": ("medicationCodeableConcept", "authoredOn",
+    "Condition": ("code", ("onsetDateTime", "onsetPeriod", "recordedDate"),
+                  "verificationStatus"),
+    "MedicationRequest": ("medicationCodeableConcept", ("authoredOn",),
                           "status"),
-    "Observation": ("code", "effectiveDateTime", "status"),
+    "Observation": ("code", ("effectiveDateTime", "effectivePeriod",
+                             "effectiveInstant"), "status"),
 }
 
 
@@ -91,6 +93,18 @@ def _code(coding: dict) -> str:
     return f"{coding.get('system')}|{coding['code']}"
 
 
+def _date(resource: dict, elements: tuple) -> str:
+    """Return the value of the first of the elements that a resource has."""
+    for element in elements:
+        date = resource.get(element)
+        # Use the start of a Period
+        if isinstance(date, dict):
+            date = date.get("start")
+        if date:
+            return date
+    return ""
+
+
 def get_coded_records(resources: list) -> Iterator[CodedRecord]:
     """Yield the coded conditions, medication requests and observations.
 
@@ -114,7 +128,7 @@ def get_coded_records(resources: list) -> Iterator[CodedRecord]:
         elements = CODED_RESOURCES.get(resource["resourceType"])
         if not elements:
             continue
-        code_element, date_element, status_element = elements
+        code_element, date_elements, status_element = elements
         concept = resource.get(code_element)
         if concept is None and "medicationReference" in resource:
             medication = medications.get(
@@ -137,7 +151,7 @@ def get_coded_records(resources: list) -> Iterator[CodedRecord]:
                           resource_id=resource["id"],
                           codes=[_code(c) for c in codings if "code" in c],
                           text=concept.get("text") or next(iter(displays), ""),
-                          date=resource.get(date_element, ""),
+                          date=_date(resource, date_elements),
                           status=status,
                           value_codes=[_code(c) for c in value_codings
                                        if "code" in c],
