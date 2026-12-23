@@ -135,7 +135,8 @@ def add_coded_records(records: Iterable[CodedRecord], raw_types: dict,
     -------
     :
         The number of records by raw_type and method, with "unmatched" for
-        records that did not ground or that ground returned None for.
+        records that did not ground, whose concept was replaced, or that
+        ground returned None for.
     """
     counts = Counter()
     for index, record in enumerate(records):

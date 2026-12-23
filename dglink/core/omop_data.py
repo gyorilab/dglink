@@ -125,8 +125,8 @@ def get_coded_records(tables: dict) -> Iterator[CodedRecord]:
         for row in tables[table].to_dict("records"):
             concept = row[concept_column]
             value = row.get("value_as_concept_id", "")
-            person = row["person_id"]
-            yield CodedRecord(patient=patients.get(person) or person,
+            person_id = row["person_id"]
+            yield CodedRecord(patient=patients.get(person_id) or person_id,
                               resource_type=table,
                               resource_id=row[f"{table}_id"],
                               codes=codes.get(concept, [f"omop:{concept}"]),
