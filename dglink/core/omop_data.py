@@ -24,11 +24,12 @@ CODED_TABLES = {
     "observation": ("observation_concept_id", "observation_date"),
 }
 
-# Table -> (raw_type of its edges in a graph, category of a concept that does
-# not ground)
+# Table -> (raw_type of its edges in a graph, categories its concepts can
+# have, the first for a concept that does not ground)
 RAW_TYPES = {
-    "condition_occurrence": ("condition", "biolink:Disease"),
-    "drug_exposure": ("medication", "biolink:Drug"),
+    "condition_occurrence": ("condition",
+                             ("biolink:Disease", "biolink:PhenotypicFeature")),
+    "drug_exposure": ("medication", ("biolink:Drug", "biolink:SmallMolecule")),
 }
 
 

@@ -110,8 +110,10 @@ def add_coded_records(records: Iterable[CodedRecord], raw_types: dict,
         The records of the file. Records of other types than those in
         raw_types, and records without codes, are left out.
     raw_types :
-        Record type -> (raw_type of its edges, category of a concept that
-        did not ground).
+        Record type -> (raw_type of its edges, categories its concepts can
+        have). A concept of another category, e.g. a disease for a drug
+        record, is replaced by the record's first code, ungrounded, with the
+        first of the categories.
     file_id :
         Identifier of the file, stored on the edges and used in their ids.
     subject_curie :
@@ -139,15 +141,20 @@ def add_coded_records(records: Iterable[CodedRecord], raw_types: dict,
     for index, record in enumerate(records):
         if record.resource_type not in raw_types or not record.codes:
             continue
-        raw_type, default_category = raw_types[record.resource_type]
+        raw_type, categories = raw_types[record.resource_type]
         concept = ground(record)
-        counts[raw_type, (concept[3] if concept else "") or "unmatched"] += 1
         if concept is None:
+            counts[raw_type, "unmatched"] += 1
             continue
         curie, name, category, method, score = concept
-        category = category or default_category
-        predicate, association = PREDICATES.get(
-            category, ("biolink:associated_with", "biolink:Association"))
+        # Replace a concept of a category that does not fit the record
+        if category not in categories:
+            curie, name, category = record.codes[0], record.text, categories[0]
+            method, score = "", ""
+        counts[raw_type, method or "unmatched"] += 1
+        predicate, association = PREDICATES.get(category,
+                                                ("biolink:associated_with",
+                                                 "biolink:Association"))
         case = subject_curie(record.patient)
         node_set.update_nodes({"curie:ID": case, ":LABEL": "biolink:Case",
                                "name": record.patient})

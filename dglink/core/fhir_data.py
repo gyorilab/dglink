@@ -39,11 +39,13 @@ CODED_RESOURCES = {
                              "effectiveInstant"), "status"),
 }
 
-# Resource type -> (raw_type of its edges in a graph, category of a concept
-# that does not ground)
+# Resource type -> (raw_type of its edges in a graph, categories its
+# concepts can have, the first for a concept that does not ground)
 RAW_TYPES = {
-    "Condition": ("condition", "biolink:Disease"),
-    "MedicationRequest": ("medication", "biolink:Drug"),
+    "Condition": ("condition",
+                  ("biolink:Disease", "biolink:PhenotypicFeature")),
+    "MedicationRequest": ("medication",
+                          ("biolink:Drug", "biolink:SmallMolecule")),
 }
 
 
