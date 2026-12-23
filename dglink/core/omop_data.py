@@ -32,15 +32,19 @@ RAW_TYPES = {
     "drug_exposure": ("medication", ("biolink:Drug", "biolink:SmallMolecule")),
 }
 
+# Tables that read_tables reads
+TABLES = set(CODED_TABLES) | {"concept", "person"}
+
 
 def read_tables(directory: str) -> dict:
-    """Return the OMOP CDM tables in a directory, with string values.
+    """Return the OMOP CDM tables in TABLES in a directory, as strings.
 
     Parameters
     ----------
     directory :
         Local directory with files named after their table, e.g.
-        condition_occurrence.csv or concept.parquet.
+        condition_occurrence.csv or concept.parquet. Files of other tables
+        are not read.
 
     Returns
     -------
@@ -50,6 +54,8 @@ def read_tables(directory: str) -> dict:
     tables = {}
     for name in os.listdir(directory):
         table, ext = os.path.splitext(name)
+        if table not in TABLES:
+            continue
         path = os.path.join(directory, name)
         if ext == ".parquet":
             df = pd.read_parquet(path)
@@ -81,7 +87,8 @@ def get_coded_records(tables: dict) -> Iterator[CodedRecord]:
     ----------
     tables :
         OMOP CDM tables by name, as returned by read_tables. Concepts are
-        looked up in the concept table if it is among them.
+        looked up in the concept table, and persons' ids in their source
+        data in the person table, if they are among them.
 
     Yields
     ------
@@ -90,9 +97,21 @@ def get_coded_records(tables: dict) -> Iterator[CodedRecord]:
         CURIE of the concept's code in its vocabulary, if the vocabulary has
         a Bioregistry prefix, and the omop CURIE of the concept id. Concept
         id 0, which means no matching concept, gives no codes, and the
-        source value as text.
+        source value as text. Its patient is the person_source_value of the
+        person, or the person_id if there is none.
     """
     concepts = tables.get("concept")
+    if concepts is not None:
+        # Only the concepts that the coded tables use
+        used = set()
+        for table, (concept_column, _) in CODED_TABLES.items():
+            if table in tables:
+                used.update(tables[table][concept_column])
+                used.update(tables[table].get("value_as_concept_id", []))
+        concepts = concepts[concepts.concept_id.isin(used)]
+    person = tables.get("person")
+    patients = {} if person is None else dict(zip(person.person_id,
+                                                  person.person_source_value))
     codes = {} if concepts is None else _concept_codes(concepts)
     names = {} if concepts is None else dict(zip(concepts.concept_id,
                                                  concepts.concept_name))
@@ -106,7 +125,8 @@ def get_coded_records(tables: dict) -> Iterator[CodedRecord]:
         for row in tables[table].to_dict("records"):
             concept = row[concept_column]
             value = row.get("value_as_concept_id", "")
-            yield CodedRecord(patient=row["person_id"],
+            person = row["person_id"]
+            yield CodedRecord(patient=patients.get(person) or person,
                               resource_type=table,
                               resource_id=row[f"{table}_id"],
                               codes=codes.get(concept, [f"omop:{concept}"]),
